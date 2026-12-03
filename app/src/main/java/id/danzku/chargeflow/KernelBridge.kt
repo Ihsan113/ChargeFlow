@@ -62,35 +62,35 @@ object KernelBridge {
     @Synchronized
     fun readSnapshot(): BatterySnapshot {
         val script = """
-            uid=\${'$'}(id -u 2>/dev/null)
-            if [ "\${'$'}uid" != "0" ]; then
+            uid=${'$'}(id -u 2>/dev/null)
+            if [ "${'$'}uid" != "0" ]; then
                 echo "ERROR=ROOT_DENIED"
                 exit 10
             fi
 
             base='$BATTERY_DIR'
-            node="\${'$'}base/input_suspend"
-            if [ ! -e "\${'$'}node" ]; then
+            node="${'$'}base/input_suspend"
+            if [ ! -e "${'$'}node" ]; then
                 echo "ERROR=NODE_MISSING"
                 exit 11
             fi
 
             read_one() {
-                path="\${'$'}1"
-                if [ -r "\${'$'}path" ]; then
-                    cat "\${'$'}path" 2>/dev/null
+                path="${'$'}1"
+                if [ -r "${'$'}path" ]; then
+                    cat "${'$'}path" 2>/dev/null
                 else
                     printf 'NA'
                 fi
             }
 
-            printf 'INPUT_SUSPEND=%s\n' "\${'$'}(read_one "\${'$'}base/input_suspend")"
-            printf 'STATUS=%s\n' "\${'$'}(read_one "\${'$'}base/status")"
-            printf 'CURRENT_NOW=%s\n' "\${'$'}(read_one "\${'$'}base/current_now")"
-            printf 'VOLTAGE_NOW=%s\n' "\${'$'}(read_one "\${'$'}base/voltage_now")"
-            printf 'CAPACITY=%s\n' "\${'$'}(read_one "\${'$'}base/capacity")"
-            printf 'TEMP=%s\n' "\${'$'}(read_one "\${'$'}base/temp")"
-            printf 'HEALTH=%s\n' "\${'$'}(read_one "\${'$'}base/health")"
+            printf 'INPUT_SUSPEND=%s\n' "${'$'}(read_one "${'$'}base/input_suspend")"
+            printf 'STATUS=%s\n' "${'$'}(read_one "${'$'}base/status")"
+            printf 'CURRENT_NOW=%s\n' "${'$'}(read_one "${'$'}base/current_now")"
+            printf 'VOLTAGE_NOW=%s\n' "${'$'}(read_one "${'$'}base/voltage_now")"
+            printf 'CAPACITY=%s\n' "${'$'}(read_one "${'$'}base/capacity")"
+            printf 'TEMP=%s\n' "${'$'}(read_one "${'$'}base/temp")"
+            printf 'HEALTH=%s\n' "${'$'}(read_one "${'$'}base/health")"
             echo "ROOT=OK"
         """.trimIndent()
 
@@ -167,7 +167,7 @@ object KernelBridge {
             )
         } catch (e: Exception) {
             BatterySnapshot.unavailable(
-                "Gagal membaca kernel: \${e.message ?: "unknown error"}"
+                "Gagal membaca kernel: ${e.message ?: "unknown error"}"
             )
         }
     }
@@ -180,34 +180,34 @@ object KernelBridge {
     fun setBypass(enabled: Boolean): RootActionResult {
         val target = if (enabled) "1" else "0"
         val script = """
-            uid=\${'$'}(id -u 2>/dev/null)
-            if [ "\${'$'}uid" != "0" ]; then
+            uid=${'$'}(id -u 2>/dev/null)
+            if [ "${'$'}uid" != "0" ]; then
                 echo "ERROR=ROOT_DENIED"
                 exit 10
             fi
 
             node='$INPUT_SUSPEND_NODE'
-            if [ ! -e "\${'$'}node" ]; then
+            if [ ! -e "${'$'}node" ]; then
                 echo "ERROR=NODE_MISSING"
                 exit 11
             fi
 
-            printf '%s\n' '$target' > "\${'$'}node" 2>/dev/null
-            write_rc=\${'$'}?
-            if [ "\${'$'}write_rc" -ne 0 ]; then
+            printf '%s\n' '$target' > "${'$'}node" 2>/dev/null
+            write_rc=${'$'}?
+            if [ "${'$'}write_rc" -ne 0 ]; then
                 echo "ERROR=WRITE_FAILED"
                 exit 12
             fi
 
-            actual=\${'$'}(cat "\${'$'}node" 2>/dev/null)
-            if [ "\${'$'}actual" = '$target' ]; then
+            actual=${'$'}(cat "${'$'}node" 2>/dev/null)
+            if [ "${'$'}actual" = '$target' ]; then
                 echo "RESULT=OK"
-                echo "VALUE=\${'$'}actual"
+                echo "VALUE=${'$'}actual"
                 exit 0
             fi
 
             echo "ERROR=READBACK_MISMATCH"
-            echo "VALUE=\${'$'}actual"
+            echo "VALUE=${'$'}actual"
             exit 13
         """.trimIndent()
 
@@ -237,14 +237,14 @@ object KernelBridge {
                     "NODE_MISSING" -> "Node input_suspend tidak ditemukan pada perangkat ini."
                     "WRITE_FAILED" -> "Kernel menolak penulisan ke input_suspend."
                     "READBACK_MISMATCH" -> "Nilai kernel tidak cocok setelah penulisan."
-                    else -> "Perintah root gagal (exit \${process.exitValue()})."
+                    else -> "Perintah root gagal (exit ${process.exitValue()})."
                 }
                 RootActionResult(false, message)
             }
         } catch (_: java.io.IOException) {
             RootActionResult(false, "Perintah su tidak ditemukan. Periksa root manager.")
         } catch (e: Exception) {
-            RootActionResult(false, "Operasi root gagal: \${e.message ?: "unknown error"}")
+            RootActionResult(false, "Operasi root gagal: ${e.message ?: "unknown error"}")
         }
     }
 }
