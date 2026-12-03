@@ -18,7 +18,11 @@ data class BatterySnapshot(
     val health: String?
 ) {
     val bypassEnabled: Boolean?
-        get() = inputSuspend?.trim()?.let { it == "1" }
+        get() = when (inputSuspend?.trim()) {
+            "1" -> true
+            "0" -> false
+            else -> null
+        }
 }
 
 data class RootActionResult(
