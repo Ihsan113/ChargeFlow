@@ -40,7 +40,7 @@ class MainActivity : Activity() {
 
     private var rendering = false
     private var busy = false
-    private var rootMessage = "Root hanya diminta saat Anda mengubah mode."
+    private var rootMessage = "Memeriksa akses SuperUser…"
 
     private val refreshLoop = object : Runnable {
         override fun run() {
@@ -269,27 +269,43 @@ class MainActivity : Activity() {
         val nodeValue = snapshot.inputSuspend?.trim()
         val enabled = nodeValue == "1"
 
-        when (nodeValue) {
-            "1" -> {
+        when {
+            !snapshot.rootAvailable &&
+                snapshot.readError?.contains("tidak ditemukan") == true -> {
+                modeTitle.text = "Node tidak ditemukan"
+                modeTitle.setTextColor(DARK)
+                modeDetail.text = "Kernel tidak menyediakan input_suspend"
+            }
+            !snapshot.rootAvailable -> {
+                modeTitle.text = "Akses root diperlukan"
+                modeTitle.setTextColor(DARK)
+                modeDetail.text = "Izinkan ChargeFlow di SuperSU, lalu refresh"
+            }
+            nodeValue == "1" -> {
                 modeTitle.text = "Bypass aktif"
                 modeTitle.setTextColor(TEAL_DARK)
                 modeDetail.text = "input_suspend = 1"
             }
-            "0" -> {
+            nodeValue == "0" -> {
                 modeTitle.text = "Pengisian normal"
                 modeTitle.setTextColor(DARK)
                 modeDetail.text = "input_suspend = 0"
             }
             else -> {
-                modeTitle.text = "Node tidak tersedia"
+                modeTitle.text = "Nilai kernel tidak valid"
                 modeTitle.setTextColor(DARK)
-                modeDetail.text = "Kernel tidak mengekspos node yang didukung"
+                modeDetail.text = "Nilai input_suspend bukan 0 atau 1"
             }
         }
 
         modeSwitch.isChecked = enabled
-        modeSwitch.isEnabled = !busy && nodeValue != null
-        rootInfo.text = rootMessage
+        modeSwitch.isEnabled =
+            !busy && snapshot.rootAvailable && (nodeValue == "0" || nodeValue == "1")
+        rootInfo.text = if (!snapshot.rootAvailable) {
+            snapshot.readError ?: "Akses root belum tersedia."
+        } else {
+            rootMessage
+        }
 
         currentValue.text = formatCurrent(snapshot.currentNow)
         voltageValue.text = formatVoltage(snapshot.voltageNow)
