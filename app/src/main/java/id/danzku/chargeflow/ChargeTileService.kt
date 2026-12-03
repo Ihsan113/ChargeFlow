@@ -16,10 +16,34 @@ class ChargeTileService : TileService() {
 
     private val worker = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var listening = false
+
+    // Poll only while the Quick Settings panel is showing this tile. This
+    // also detects changes made by other root tools while the shade is open.
+    private val refreshLoop = object : Runnable {
+        override fun run() {
+            if (!listening) return
+            worker.execute {
+                val snapshot = KernelBridge.readSnapshot()
+                mainHandler.post {
+                    renderTile(snapshot)
+                    if (listening) mainHandler.postDelayed(this, 1500L)
+                }
+            }
+        }
+    }
 
     override fun onStartListening() {
         super.onStartListening()
-        refreshTile()
+        listening = true
+        mainHandler.removeCallbacks(refreshLoop)
+        mainHandler.post(refreshLoop)
+    }
+
+    override fun onStopListening() {
+        listening = false
+        mainHandler.removeCallbacks(refreshLoop)
+        super.onStopListening()
     }
 
     override fun onClick() {
@@ -51,15 +75,10 @@ class ChargeTileService : TileService() {
     }
 
     override fun onDestroy() {
+        listening = false
+        mainHandler.removeCallbacks(refreshLoop)
         worker.shutdownNow()
         super.onDestroy()
-    }
-
-    private fun refreshTile() {
-        worker.execute {
-            val snapshot = KernelBridge.readSnapshot()
-            mainHandler.post { renderTile(snapshot) }
-        }
     }
 
     private fun renderTile(snapshot: BatterySnapshot) {
