@@ -45,7 +45,7 @@ class MainActivity : Activity() {
     private val refreshLoop = object : Runnable {
         override fun run() {
             refreshSnapshot()
-            handler.postDelayed(this, 2500L)
+            handler.postDelayed(this, 3000L)
         }
     }
 
@@ -266,6 +266,9 @@ class MainActivity : Activity() {
 
     private fun render(snapshot: BatterySnapshot) {
         rendering = true
+        if (snapshot.rootAvailable && rootMessage == "Memeriksa akses SuperUser…") {
+            rootMessage = "SuperUser aktif · status dibaca langsung dari kernel."
+        }
         val nodeValue = snapshot.inputSuspend?.trim()
         val enabled = nodeValue == "1"
 
@@ -301,10 +304,10 @@ class MainActivity : Activity() {
         modeSwitch.isChecked = enabled
         modeSwitch.isEnabled =
             !busy && snapshot.rootAvailable && (nodeValue == "0" || nodeValue == "1")
-        rootInfo.text = if (!snapshot.rootAvailable) {
-            snapshot.readError ?: "Akses root belum tersedia."
-        } else {
-            rootMessage
+        rootInfo.text = when {
+            !snapshot.rootAvailable -> snapshot.readError ?: "Akses root belum tersedia."
+            snapshot.readError != null -> snapshot.readError
+            else -> rootMessage
         }
 
         currentValue.text = formatCurrent(snapshot.currentNow)
