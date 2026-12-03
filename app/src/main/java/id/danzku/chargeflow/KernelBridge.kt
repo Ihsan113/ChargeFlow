@@ -56,38 +56,39 @@ object KernelBridge {
      * Writes only the single, explicit input_suspend node. The requested
      * value is read back and must match before the action is reported as OK.
      */
+    @Synchronized
     fun setBypass(enabled: Boolean): RootActionResult {
         val target = if (enabled) "1" else "0"
         val script = """
             set +e
-            uid=$(id -u 2>/dev/null)
-            if [ "$uid" != "0" ]; then
+            uid=${'$'}(id -u 2>/dev/null)
+            if [ "${'$'}uid" != "0" ]; then
                 echo "ERROR=ROOT_DENIED"
                 exit 10
             fi
 
             node='$INPUT_SUSPEND_NODE'
-            if [ ! -e "$node" ]; then
+            if [ ! -e "${'$'}node" ]; then
                 echo "ERROR=NODE_MISSING"
                 exit 11
             fi
 
-            printf '%s\n' '$target' > "$node" 2>/dev/null
-            write_rc=$?
-            if [ "$write_rc" -ne 0 ]; then
+            printf '%s\\n' '$target' > "${'$'}node" 2>/dev/null
+            write_rc=${'$'}?
+            if [ "${'$'}write_rc" -ne 0 ]; then
                 echo "ERROR=WRITE_FAILED"
                 exit 12
             fi
 
-            actual=$(cat "$node" 2>/dev/null | tr -d '\r\n')
-            if [ "$actual" = '$target' ]; then
+            actual=${'$'}(cat "${'$'}node" 2>/dev/null | tr -d '\\r\\n')
+            if [ "${'$'}actual" = '$target' ]; then
                 echo "RESULT=OK"
-                echo "VALUE=$actual"
+                echo "VALUE=${'$'}actual"
                 exit 0
             fi
 
             echo "ERROR=READBACK_MISMATCH"
-            echo "VALUE=$actual"
+            echo "VALUE=${'$'}actual"
             exit 13
         """.trimIndent()
 
