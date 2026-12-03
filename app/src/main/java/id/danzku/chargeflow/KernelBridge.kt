@@ -5,9 +5,9 @@ import java.util.concurrent.TimeUnit
 /**
  * Shared root bridge for both the app dashboard and the Quick Settings Tile.
  *
- * IMPORTANT: Android's app UID cannot be assumed to read power-supply sysfs.
- * All telemetry reads therefore go through one explicit, read-only su command.
- * The only write is the allow-listed input_suspend node.
+ * Android's app UID cannot be assumed to read power-supply sysfs. Telemetry
+ * is therefore read through one read-only su command. Writes are restricted
+ * to the explicit input_suspend node and verified by reading it back.
  */
 data class BatterySnapshot(
     val inputSuspend: String?,
@@ -55,42 +55,42 @@ object KernelBridge {
     private const val ROOT_TIMEOUT_SECONDS = 20L
 
     /**
-     * Read kernel telemetry as root in one su process. This avoids the
-     * previous chicken-and-egg bug where the unprivileged UI read returned
-     * null and disabled the switch before the app could request root.
+     * Read all available battery values as root in one process.
+     * This fixes the disabled-switch bug: the UI gets a privileged read
+     * instead of treating an unprivileged null result as a missing node.
      */
     @Synchronized
     fun readSnapshot(): BatterySnapshot {
         val script = """
-            uid=${'$'}(id -u 2>/dev/null)
-            if [ "${'$'}uid" != "0" ]; then
+            uid=\${'$'}(id -u 2>/dev/null)
+            if [ "\${'$'}uid" != "0" ]; then
                 echo "ERROR=ROOT_DENIED"
                 exit 10
             fi
 
             base='$BATTERY_DIR'
-            node="${'$'}base/input_suspend"
-            if [ ! -e "${'$'}node" ]; then
+            node="\${'$'}base/input_suspend"
+            if [ ! -e "\${'$'}node" ]; then
                 echo "ERROR=NODE_MISSING"
                 exit 11
             fi
 
             read_one() {
-                path="${'$'}1"
-                if [ -r "${'$'}path" ]; then
-                    cat "${'
+                path="\${'$'}1"
+                if [ -r "\${'$'}path" ]; then
+                    cat "\${'$'}path" 2>/dev/null
                 else
                     printf 'NA'
                 fi
             }
 
-            printf 'INPUT_SUSPEND=%s\n' "${'$'}(read_one "${'$'}base/input_suspend")"
-            printf 'STATUS=%s\n' "${'$'}(read_one "${'$'}base/status")"
-            printf 'CURRENT_NOW=%s\n' "${'$'}(read_one "${'$'}base/current_now")"
-            printf 'VOLTAGE_NOW=%s\n' "${'$'}(read_one "${'$'}base/voltage_now")"
-            printf 'CAPACITY=%s\n' "${'$'}(read_one "${'$'}base/capacity")"
-            printf 'TEMP=%s\n' "${'$'}(read_one "${'$'}base/temp")"
-            printf 'HEALTH=%s\n' "${'$'}(read_one "${'$'}base/health")"
+            printf 'INPUT_SUSPEND=%s\n' "\${'$'}(read_one "\${'$'}base/input_suspend")"
+            printf 'STATUS=%s\n' "\${'$'}(read_one "\${'$'}base/status")"
+            printf 'CURRENT_NOW=%s\n' "\${'$'}(read_one "\${'$'}base/current_now")"
+            printf 'VOLTAGE_NOW=%s\n' "\${'$'}(read_one "\${'$'}base/voltage_now")"
+            printf 'CAPACITY=%s\n' "\${'$'}(read_one "\${'$'}base/capacity")"
+            printf 'TEMP=%s\n' "\${'$'}(read_one "\${'$'}base/temp")"
+            printf 'HEALTH=%s\n' "\${'$'}(read_one "\${'$'}base/health")"
             echo "ROOT=OK"
         """.trimIndent()
 
@@ -108,11 +108,12 @@ object KernelBridge {
             }
 
             val output = process.inputStream.bufferedReader().use { it.readText() }
-            val lines = output.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-            val error = lines.firstOrNull { it.startsWith("ERROR=") }
-                ?.substringAfter("ERROR=")
+            val lines = output.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toList()
 
-            when (error) {
+            when (lines.firstOrNull { it.startsWith("ERROR=") }?.substringAfter("=")) {
                 "ROOT_DENIED" -> return BatterySnapshot.unavailable(
                     "Akses root ditolak. Izinkan ChargeFlow di SuperSU lalu refresh."
                 )
@@ -134,8 +135,23 @@ object KernelBridge {
                 return raw?.takeIf { it.isNotEmpty() && it != "NA" }
             }
 
+            val inputSuspend = value("INPUT_SUSPEND")
+            if (inputSuspend != "0" && inputSuspend != "1") {
+                return BatterySnapshot(
+                    inputSuspend = null,
+                    status = value("STATUS"),
+                    currentNow = value("CURRENT_NOW"),
+                    voltageNow = value("VOLTAGE_NOW"),
+                    capacity = value("CAPACITY"),
+                    temperature = value("TEMP"),
+                    health = value("HEALTH"),
+                    rootAvailable = true,
+                    readError = "Node input_suspend ditemukan tetapi nilainya tidak terbaca."
+                )
+            }
+
             BatterySnapshot(
-                inputSuspend = value("INPUT_SUSPEND"),
+                inputSuspend = inputSuspend,
                 status = value("STATUS"),
                 currentNow = value("CURRENT_NOW"),
                 voltageNow = value("VOLTAGE_NOW"),
@@ -151,47 +167,47 @@ object KernelBridge {
             )
         } catch (e: Exception) {
             BatterySnapshot.unavailable(
-                "Gagal membaca kernel: ${e.message ?: "unknown error"}"
+                "Gagal membaca kernel: \${e.message ?: "unknown error"}"
             )
         }
     }
 
     /**
-     * Writes only the single, explicit input_suspend node. The requested
-     * value is read back and must match before the action is reported as OK.
+     * Write only 0 or 1 to the allow-listed input_suspend node.
+     * The resulting kernel value is read back before reporting success.
      */
     @Synchronized
     fun setBypass(enabled: Boolean): RootActionResult {
         val target = if (enabled) "1" else "0"
         val script = """
-            uid=${'$'}(id -u 2>/dev/null)
-            if [ "${'$'}uid" != "0" ]; then
+            uid=\${'$'}(id -u 2>/dev/null)
+            if [ "\${'$'}uid" != "0" ]; then
                 echo "ERROR=ROOT_DENIED"
                 exit 10
             fi
 
             node='$INPUT_SUSPEND_NODE'
-            if [ ! -e "${'$'}node" ]; then
+            if [ ! -e "\${'$'}node" ]; then
                 echo "ERROR=NODE_MISSING"
                 exit 11
             fi
 
-            printf '%s\n' '$target' > "${'$'}node" 2>/dev/null
-            write_rc=${'$'}?
-            if [ "${'$'}write_rc" -ne 0 ]; then
+            printf '%s\n' '$target' > "\${'$'}node" 2>/dev/null
+            write_rc=\${'$'}?
+            if [ "\${'$'}write_rc" -ne 0 ]; then
                 echo "ERROR=WRITE_FAILED"
                 exit 12
             fi
 
-            actual=${'$'}(cat "${')
-            if [ "${'$'}actual" = '$target' ]; then
+            actual=\${'$'}(cat "\${'$'}node" 2>/dev/null)
+            if [ "\${'$'}actual" = '$target' ]; then
                 echo "RESULT=OK"
-                echo "VALUE=${'$'}actual"
+                echo "VALUE=\${'$'}actual"
                 exit 0
             fi
 
             echo "ERROR=READBACK_MISMATCH"
-            echo "VALUE=${'$'}actual"
+            echo "VALUE=\${'$'}actual"
             exit 13
         """.trimIndent()
 
@@ -205,7 +221,7 @@ object KernelBridge {
                 process.destroyForcibly()
                 return RootActionResult(
                     success = false,
-                    message = "Permintaan root melewati batas waktu. Periksa dialog root manager."
+                    message = "Permintaan root melewati batas waktu. Periksa root manager."
                 )
             }
 
@@ -221,371 +237,14 @@ object KernelBridge {
                     "NODE_MISSING" -> "Node input_suspend tidak ditemukan pada perangkat ini."
                     "WRITE_FAILED" -> "Kernel menolak penulisan ke input_suspend."
                     "READBACK_MISMATCH" -> "Nilai kernel tidak cocok setelah penulisan."
-                    else -> "Perintah root gagal (exit ${process.exitValue()})."
+                    else -> "Perintah root gagal (exit \${process.exitValue()})."
                 }
                 RootActionResult(false, message)
             }
         } catch (_: java.io.IOException) {
             RootActionResult(false, "Perintah su tidak ditemukan. Periksa root manager.")
         } catch (e: Exception) {
-            RootActionResult(false, "Operasi root gagal: ${e.message ?: "unknown error"}")
-        }
-    }
-}
-}path" 2>/dev/null
-                else
-                    printf 'NA'
-                fi
-            }
-
-            printf 'INPUT_SUSPEND=%s\n' "${'$'}(read_one "${'$'}base/input_suspend")"
-            printf 'STATUS=%s\n' "${'$'}(read_one "${'$'}base/status")"
-            printf 'CURRENT_NOW=%s\n' "${'$'}(read_one "${'$'}base/current_now")"
-            printf 'VOLTAGE_NOW=%s\n' "${'$'}(read_one "${'$'}base/voltage_now")"
-            printf 'CAPACITY=%s\n' "${'$'}(read_one "${'$'}base/capacity")"
-            printf 'TEMP=%s\n' "${'$'}(read_one "${'$'}base/temp")"
-            printf 'HEALTH=%s\n' "${'$'}(read_one "${'$'}base/health")"
-            echo "ROOT=OK"
-        """.trimIndent()
-
-        return try {
-            val process = ProcessBuilder("su", "-c", script)
-                .redirectErrorStream(true)
-                .start()
-
-            val finished = process.waitFor(ROOT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            if (!finished) {
-                process.destroyForcibly()
-                return BatterySnapshot.unavailable(
-                    "Permintaan root belum dijawab atau melewati batas waktu."
-                )
-            }
-
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            val lines = output.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-            val error = lines.firstOrNull { it.startsWith("ERROR=") }
-                ?.substringAfter("ERROR=")
-
-            when (error) {
-                "ROOT_DENIED" -> return BatterySnapshot.unavailable(
-                    "Akses root ditolak. Izinkan ChargeFlow di SuperSU lalu refresh."
-                )
-                "NODE_MISSING" -> return BatterySnapshot.unavailable(
-                    "Node $INPUT_SUSPEND_NODE tidak ditemukan pada kernel ini."
-                )
-            }
-
-            if (process.exitValue() != 0 || lines.none { it == "ROOT=OK" }) {
-                return BatterySnapshot.unavailable(
-                    "Pembacaan kernel melalui su gagal. Periksa izin SuperUser ChargeFlow."
-                )
-            }
-
-            fun value(key: String): String? {
-                val raw = lines.firstOrNull { it.startsWith("$key=") }
-                    ?.substringAfter("=")
-                    ?.trim()
-                return raw?.takeIf { it.isNotEmpty() && it != "NA" }
-            }
-
-            BatterySnapshot(
-                inputSuspend = value("INPUT_SUSPEND"),
-                status = value("STATUS"),
-                currentNow = value("CURRENT_NOW"),
-                voltageNow = value("VOLTAGE_NOW"),
-                capacity = value("CAPACITY"),
-                temperature = value("TEMP"),
-                health = value("HEALTH"),
-                rootAvailable = true,
-                readError = null
-            )
-        } catch (_: java.io.IOException) {
-            BatterySnapshot.unavailable(
-                "Perintah su tidak ditemukan. Periksa instalasi root manager."
-            )
-        } catch (e: Exception) {
-            BatterySnapshot.unavailable(
-                "Gagal membaca kernel: ${e.message ?: "unknown error"}"
-            )
-        }
-    }
-
-    /**
-     * Writes only the single, explicit input_suspend node. The requested
-     * value is read back and must match before the action is reported as OK.
-     */
-    @Synchronized
-    fun setBypass(enabled: Boolean): RootActionResult {
-        val target = if (enabled) "1" else "0"
-        val script = """
-            uid=${'$'}(id -u 2>/dev/null)
-            if [ "${'$'}uid" != "0" ]; then
-                echo "ERROR=ROOT_DENIED"
-                exit 10
-            fi
-
-            node='$INPUT_SUSPEND_NODE'
-            if [ ! -e "${'$'}node" ]; then
-                echo "ERROR=NODE_MISSING"
-                exit 11
-            fi
-
-            printf '%s\n' '$target' > "${'$'}node" 2>/dev/null
-            write_rc=${'$'}?
-            if [ "${'$'}write_rc" -ne 0 ]; then
-                echo "ERROR=WRITE_FAILED"
-                exit 12
-            fi
-
-            actual=${'$'}(cat "${'$'}node" 2>/dev/null | tr -d '\r\n')
-            if [ "${'$'}actual" = '$target' ]; then
-                echo "RESULT=OK"
-                echo "VALUE=${'$'}actual"
-                exit 0
-            fi
-
-            echo "ERROR=READBACK_MISMATCH"
-            echo "VALUE=${'$'}actual"
-            exit 13
-        """.trimIndent()
-
-        return try {
-            val process = ProcessBuilder("su", "-c", script)
-                .redirectErrorStream(true)
-                .start()
-
-            val finished = process.waitFor(25, TimeUnit.SECONDS)
-            if (!finished) {
-                process.destroyForcibly()
-                return RootActionResult(
-                    success = false,
-                    message = "Permintaan root melewati batas waktu. Periksa dialog root manager."
-                )
-            }
-
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            val lines = output.lineSequence().map { it.trim() }.toList()
-            if (lines.any { it == "RESULT=OK" }) {
-                RootActionResult(true, "Nilai kernel berhasil diubah dan diverifikasi.")
-            } else {
-                val error = lines.firstOrNull { it.startsWith("ERROR=") }
-                    ?.substringAfter("ERROR=")
-                val message = when (error) {
-                    "ROOT_DENIED" -> "Akses root ditolak oleh root manager."
-                    "NODE_MISSING" -> "Node input_suspend tidak ditemukan pada perangkat ini."
-                    "WRITE_FAILED" -> "Kernel menolak penulisan ke input_suspend."
-                    "READBACK_MISMATCH" -> "Nilai kernel tidak cocok setelah penulisan."
-                    else -> "Perintah root gagal (exit ${process.exitValue()})."
-                }
-                RootActionResult(false, message)
-            }
-        } catch (_: java.io.IOException) {
-            RootActionResult(false, "Perintah su tidak ditemukan. Periksa root manager.")
-        } catch (e: Exception) {
-            RootActionResult(false, "Operasi root gagal: ${e.message ?: "unknown error"}")
-        }
-    }
-}
-}node" 2>/dev/null)
-            if [ "${'$'}actual" = '$target' ]; then
-                echo "RESULT=OK"
-                echo "VALUE=${'$'}actual"
-                exit 0
-            fi
-
-            echo "ERROR=READBACK_MISMATCH"
-            echo "VALUE=${'$'}actual"
-            exit 13
-        """.trimIndent()
-
-        return try {
-            val process = ProcessBuilder("su", "-c", script)
-                .redirectErrorStream(true)
-                .start()
-
-            val finished = process.waitFor(25, TimeUnit.SECONDS)
-            if (!finished) {
-                process.destroyForcibly()
-                return RootActionResult(
-                    success = false,
-                    message = "Permintaan root melewati batas waktu. Periksa dialog root manager."
-                )
-            }
-
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            val lines = output.lineSequence().map { it.trim() }.toList()
-            if (lines.any { it == "RESULT=OK" }) {
-                RootActionResult(true, "Nilai kernel berhasil diubah dan diverifikasi.")
-            } else {
-                val error = lines.firstOrNull { it.startsWith("ERROR=") }
-                    ?.substringAfter("ERROR=")
-                val message = when (error) {
-                    "ROOT_DENIED" -> "Akses root ditolak oleh root manager."
-                    "NODE_MISSING" -> "Node input_suspend tidak ditemukan pada perangkat ini."
-                    "WRITE_FAILED" -> "Kernel menolak penulisan ke input_suspend."
-                    "READBACK_MISMATCH" -> "Nilai kernel tidak cocok setelah penulisan."
-                    else -> "Perintah root gagal (exit ${process.exitValue()})."
-                }
-                RootActionResult(false, message)
-            }
-        } catch (_: java.io.IOException) {
-            RootActionResult(false, "Perintah su tidak ditemukan. Periksa root manager.")
-        } catch (e: Exception) {
-            RootActionResult(false, "Operasi root gagal: ${e.message ?: "unknown error"}")
-        }
-    }
-}
-}path" 2>/dev/null
-                else
-                    printf 'NA'
-                fi
-            }
-
-            printf 'INPUT_SUSPEND=%s\n' "${'$'}(read_one "${'$'}base/input_suspend")"
-            printf 'STATUS=%s\n' "${'$'}(read_one "${'$'}base/status")"
-            printf 'CURRENT_NOW=%s\n' "${'$'}(read_one "${'$'}base/current_now")"
-            printf 'VOLTAGE_NOW=%s\n' "${'$'}(read_one "${'$'}base/voltage_now")"
-            printf 'CAPACITY=%s\n' "${'$'}(read_one "${'$'}base/capacity")"
-            printf 'TEMP=%s\n' "${'$'}(read_one "${'$'}base/temp")"
-            printf 'HEALTH=%s\n' "${'$'}(read_one "${'$'}base/health")"
-            echo "ROOT=OK"
-        """.trimIndent()
-
-        return try {
-            val process = ProcessBuilder("su", "-c", script)
-                .redirectErrorStream(true)
-                .start()
-
-            val finished = process.waitFor(ROOT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            if (!finished) {
-                process.destroyForcibly()
-                return BatterySnapshot.unavailable(
-                    "Permintaan root belum dijawab atau melewati batas waktu."
-                )
-            }
-
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            val lines = output.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-            val error = lines.firstOrNull { it.startsWith("ERROR=") }
-                ?.substringAfter("ERROR=")
-
-            when (error) {
-                "ROOT_DENIED" -> return BatterySnapshot.unavailable(
-                    "Akses root ditolak. Izinkan ChargeFlow di SuperSU lalu refresh."
-                )
-                "NODE_MISSING" -> return BatterySnapshot.unavailable(
-                    "Node $INPUT_SUSPEND_NODE tidak ditemukan pada kernel ini."
-                )
-            }
-
-            if (process.exitValue() != 0 || lines.none { it == "ROOT=OK" }) {
-                return BatterySnapshot.unavailable(
-                    "Pembacaan kernel melalui su gagal. Periksa izin SuperUser ChargeFlow."
-                )
-            }
-
-            fun value(key: String): String? {
-                val raw = lines.firstOrNull { it.startsWith("$key=") }
-                    ?.substringAfter("=")
-                    ?.trim()
-                return raw?.takeIf { it.isNotEmpty() && it != "NA" }
-            }
-
-            BatterySnapshot(
-                inputSuspend = value("INPUT_SUSPEND"),
-                status = value("STATUS"),
-                currentNow = value("CURRENT_NOW"),
-                voltageNow = value("VOLTAGE_NOW"),
-                capacity = value("CAPACITY"),
-                temperature = value("TEMP"),
-                health = value("HEALTH"),
-                rootAvailable = true,
-                readError = null
-            )
-        } catch (_: java.io.IOException) {
-            BatterySnapshot.unavailable(
-                "Perintah su tidak ditemukan. Periksa instalasi root manager."
-            )
-        } catch (e: Exception) {
-            BatterySnapshot.unavailable(
-                "Gagal membaca kernel: ${e.message ?: "unknown error"}"
-            )
-        }
-    }
-
-    /**
-     * Writes only the single, explicit input_suspend node. The requested
-     * value is read back and must match before the action is reported as OK.
-     */
-    @Synchronized
-    fun setBypass(enabled: Boolean): RootActionResult {
-        val target = if (enabled) "1" else "0"
-        val script = """
-            uid=${'$'}(id -u 2>/dev/null)
-            if [ "${'$'}uid" != "0" ]; then
-                echo "ERROR=ROOT_DENIED"
-                exit 10
-            fi
-
-            node='$INPUT_SUSPEND_NODE'
-            if [ ! -e "${'$'}node" ]; then
-                echo "ERROR=NODE_MISSING"
-                exit 11
-            fi
-
-            printf '%s\n' '$target' > "${'$'}node" 2>/dev/null
-            write_rc=${'$'}?
-            if [ "${'$'}write_rc" -ne 0 ]; then
-                echo "ERROR=WRITE_FAILED"
-                exit 12
-            fi
-
-            actual=${'$'}(cat "${'$'}node" 2>/dev/null | tr -d '\r\n')
-            if [ "${'$'}actual" = '$target' ]; then
-                echo "RESULT=OK"
-                echo "VALUE=${'$'}actual"
-                exit 0
-            fi
-
-            echo "ERROR=READBACK_MISMATCH"
-            echo "VALUE=${'$'}actual"
-            exit 13
-        """.trimIndent()
-
-        return try {
-            val process = ProcessBuilder("su", "-c", script)
-                .redirectErrorStream(true)
-                .start()
-
-            val finished = process.waitFor(25, TimeUnit.SECONDS)
-            if (!finished) {
-                process.destroyForcibly()
-                return RootActionResult(
-                    success = false,
-                    message = "Permintaan root melewati batas waktu. Periksa dialog root manager."
-                )
-            }
-
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            val lines = output.lineSequence().map { it.trim() }.toList()
-            if (lines.any { it == "RESULT=OK" }) {
-                RootActionResult(true, "Nilai kernel berhasil diubah dan diverifikasi.")
-            } else {
-                val error = lines.firstOrNull { it.startsWith("ERROR=") }
-                    ?.substringAfter("ERROR=")
-                val message = when (error) {
-                    "ROOT_DENIED" -> "Akses root ditolak oleh root manager."
-                    "NODE_MISSING" -> "Node input_suspend tidak ditemukan pada perangkat ini."
-                    "WRITE_FAILED" -> "Kernel menolak penulisan ke input_suspend."
-                    "READBACK_MISMATCH" -> "Nilai kernel tidak cocok setelah penulisan."
-                    else -> "Perintah root gagal (exit ${process.exitValue()})."
-                }
-                RootActionResult(false, message)
-            }
-        } catch (_: java.io.IOException) {
-            RootActionResult(false, "Perintah su tidak ditemukan. Periksa root manager.")
-        } catch (e: Exception) {
-            RootActionResult(false, "Operasi root gagal: ${e.message ?: "unknown error"}")
+            RootActionResult(false, "Operasi root gagal: \${e.message ?: "unknown error"}")
         }
     }
 }
