@@ -73,14 +73,14 @@ object KernelBridge {
                 exit 11
             fi
 
-            printf '%s\\n' '$target' > "${'$'}node" 2>/dev/null
+            printf '%s\n' '$target' > "${'$'}node" 2>/dev/null
             write_rc=${'$'}?
             if [ "${'$'}write_rc" -ne 0 ]; then
                 echo "ERROR=WRITE_FAILED"
                 exit 12
             fi
 
-            actual=${'$'}(cat "${'$'}node" 2>/dev/null | tr -d '\\r\\n')
+            actual=${'$'}(cat "${'$'}node" 2>/dev/null | tr -d '\r\n')
             if [ "${'$'}actual" = '$target' ]; then
                 echo "RESULT=OK"
                 echo "VALUE=${'$'}actual"
