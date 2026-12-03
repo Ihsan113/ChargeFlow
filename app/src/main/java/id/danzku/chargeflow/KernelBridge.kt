@@ -78,19 +78,19 @@ object KernelBridge {
             read_one() {
                 path="${'$'}1"
                 if [ -r "${'$'}path" ]; then
-                    cat "${'$'}path" 2>/dev/null | tr '\\r\\n' ' '
+                    cat "${'$'}path" 2>/dev/null | tr '\r\n' ' '
                 else
                     printf 'NA'
                 fi
             }
 
-            printf 'INPUT_SUSPEND=%s\\n' "${'$'}(read_one "${'$'}base/input_suspend")"
-            printf 'STATUS=%s\\n' "${'$'}(read_one "${'$'}base/status")"
-            printf 'CURRENT_NOW=%s\\n' "${'$'}(read_one "${'$'}base/current_now")"
-            printf 'VOLTAGE_NOW=%s\\n' "${'$'}(read_one "${'$'}base/voltage_now")"
-            printf 'CAPACITY=%s\\n' "${'$'}(read_one "${'$'}base/capacity")"
-            printf 'TEMP=%s\\n' "${'$'}(read_one "${'$'}base/temp")"
-            printf 'HEALTH=%s\\n' "${'$'}(read_one "${'$'}base/health")"
+            printf 'INPUT_SUSPEND=%s\n' "${'$'}(read_one "${'$'}base/input_suspend")"
+            printf 'STATUS=%s\n' "${'$'}(read_one "${'$'}base/status")"
+            printf 'CURRENT_NOW=%s\n' "${'$'}(read_one "${'$'}base/current_now")"
+            printf 'VOLTAGE_NOW=%s\n' "${'$'}(read_one "${'$'}base/voltage_now")"
+            printf 'CAPACITY=%s\n' "${'$'}(read_one "${'$'}base/capacity")"
+            printf 'TEMP=%s\n' "${'$'}(read_one "${'$'}base/temp")"
+            printf 'HEALTH=%s\n' "${'$'}(read_one "${'$'}base/health")"
             echo "ROOT=OK"
         """.trimIndent()
 
@@ -176,14 +176,14 @@ object KernelBridge {
                 exit 11
             fi
 
-            printf '%s\\n' '$target' > "${'$'}node" 2>/dev/null
+            printf '%s\n' '$target' > "${'$'}node" 2>/dev/null
             write_rc=${'$'}?
             if [ "${'$'}write_rc" -ne 0 ]; then
                 echo "ERROR=WRITE_FAILED"
                 exit 12
             fi
 
-            actual=${'$'}(cat "${'$'}node" 2>/dev/null | tr -d '\\r\\n')
+            actual=${'$'}(cat "${'$'}node" 2>/dev/null | tr -d '\r\n')
             if [ "${'$'}actual" = '$target' ]; then
                 echo "RESULT=OK"
                 echo "VALUE=${'$'}actual"
